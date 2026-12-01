@@ -1,0 +1,16 @@
+{
+  "name": "advent-of-code-2026",
+  "version": "1.0.0",
+  "main": "index.js",
+  "author": "Jakub L.",
+  "description": "Solutions to the 2026 AoC competition",
+  "license": "MIT",
+  "type": "commonjs",
+  "dependencies": {
+    "@jakub-l/aoc-lib": "file:../../aoc-lib"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "typescript": "^5.9.3"
+  }
+}
