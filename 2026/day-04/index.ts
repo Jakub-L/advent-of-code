@@ -1,48 +1,52 @@
-import { MinHeap } from "@jakub-l/aoc-lib/data-structures";
 import { readFile } from "@jakub-l/aoc-lib/input-parsing";
 import { sum } from "@jakub-l/aoc-lib/math";
 
 // Constants
-const COLORS: string[] = ["r", "o", "y", "g", "b", "v"];
 const WILDCARD = "?";
 
 // Input
 const input: string[] = readFile(__dirname + "/input.txt");
 
-// Part 1
-const makesBarcode = (instruction: string, barcode: string): boolean => {
-  const repeats = Math.ceil(barcode.length / instruction.length);
-  const instructedBarcode = instruction.repeat(repeats).slice(0, barcode.length);
+// Parts 1 & 2
+/**
+ * Finds the length of the shortest instruction that, when repeated, could make
+ * the barcode.
+ * 
+ * @param barcode - The barcode to check
+ * @returns Length of the shortest possible instruction that could make this
+ *          barcode
+ */
+const findShortestInstruction = (barcode: string) => {
+  for (let length = 1; length <= barcode.length; length++) {
+    const instruction = barcode.slice(0, length).split("");
+    let isPossibleInstruction = true;
 
-  return instructedBarcode
-    .split("")
-    .every((char, i) => char === barcode[i] || barcode[i] === WILDCARD);
-};
+    for (let i = 0; i < barcode.length; i++) {
+      const barcodeChar = barcode[i];
+      const instructionIndex = i % instruction.length;
 
-const findShortestInstructions = (barcode: string) => {
-  // Shortcut for a string of only wildcards
-  const regex = new RegExp(`^\\${WILDCARD}+$`);
-  if (regex.test(barcode)) return 1;
-
-  let candidates = [""];
-
-  for (let i = 0; i < barcode.length; i++) {
-    const char = barcode[i];
-    if (char === WILDCARD) {
-      candidates = candidates.flatMap(candidate =>
-        COLORS.map(color => `${candidate}${color}`)
-      );
-    } else {
-      candidates = candidates.map(candidate => `${candidate}${char}`);
+      // If barcode char is a wildcard, this doesn't restrict the instructions
+      // so we just move on to the next character
+      if (barcodeChar === WILDCARD) continue;
+      if (instruction[instructionIndex] === WILDCARD) {
+        // If the instruction char is a wildcard, but the barcode isn't, then we
+        // can narrow it down for future checking.
+        instruction[instructionIndex] = barcodeChar;
+      } else if (instruction[instructionIndex] !== barcodeChar) {
+        // If neither chars are wildcards then they must match for this to be a
+        // possible instruction
+        isPossibleInstruction = false;
+        break;
+      }
     }
 
-    for (let candidate of candidates) {
-      if (makesBarcode(candidate, barcode)) return candidate.length;
+    if (isPossibleInstruction) {
+      return length;
     }
   }
-
-  return -1;
+  return 0;
 };
 
 // Results
-console.log(sum(input.map(findShortestInstructions)));
+console.log(`Part 1: ${sum(input.map(findShortestInstruction))}`);
+console.log(`Part 2: ${findShortestInstruction(input.join(""))}`);
