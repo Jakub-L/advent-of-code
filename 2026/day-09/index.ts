@@ -36,7 +36,7 @@ const COSTS: Record<string, number> = {
 // Input
 const input: string[][] = readFile(__dirname + "/input.txt", ["\n", ""]);
 
-// Part 1
+// Part 1 & 2
 const isEqual = <T>(A: Set<T>, B: Set<T>): boolean => isSubsetOf(A, B) && isSubsetOf(B, A);
 
 /**
@@ -78,6 +78,13 @@ const buildGrid = (input: string[][]): Grid => {
   return grid;
 };
 
+/**
+ * Finds the traces on a damaged circuit board
+ *
+ * @param grid - The initial state of the trace grid
+ * @param onlyCertain - Whether to "guess" at nodes, used for Part 2
+ * @returns A repaired copy of the input grid
+ */
 const findTraces = (grid: Grid, onlyCertain: boolean = true): Grid => {
   const gridCopy: Record<string, string[]> = JSON.parse(JSON.stringify(grid));
 
@@ -85,16 +92,37 @@ const findTraces = (grid: Grid, onlyCertain: boolean = true): Grid => {
     const previousGrid = getGridString(gridCopy);
 
     for (let key in gridCopy) {
-      const neighbours = gridCopy[key];
-      if (neighbours.length === 2) continue;
+      if (gridCopy[key].length === 2) continue;
 
       // Remove connections where the neighbour doesn't exist or couldn't connect back
-      gridCopy[key] = neighbours.filter(p => p in gridCopy && gridCopy[p].includes(key));
+      gridCopy[key] = gridCopy[key].filter(p => p in gridCopy && gridCopy[p].includes(key));
 
       // Find constrained neighbours. If there are two neighbours who can't be changed
       // then this also constrains this location
       const constrainedNeighbours = gridCopy[key].filter(p => gridCopy[p].length === 2);
       if (constrainedNeighbours.length === 2) gridCopy[key] = constrainedNeighbours;
+
+      // Additional trimming for part 2
+      // If we have a single defined neighbour, we can move to that neighbour and then
+      // further to its fixed neighbours. Eventually, we'll hit a node that isn't fixed
+      // and has connections 'open'. We know this cannot connect back to our starting
+      // node, since this would create a smaller loop within the circuit board.
+      if (constrainedNeighbours.length === 1 && !onlyCertain) {
+        let prev = key;
+        let curr = constrainedNeighbours[0];
+
+        while (gridCopy[curr].length === 2) {
+          // There's only 2 neighbours and we need to find the one that isn't the node
+          // we just came from
+          const next = gridCopy[curr].find(p => p !== prev)!;
+          prev = curr;
+          curr = next;
+        }
+
+        // Once we find a final, flexible cell, we remove it from the original possible
+        // connections
+        gridCopy[key] = gridCopy[key].filter(p => p !== curr);
+      }
     }
 
     if (previousGrid === getGridString(gridCopy)) return gridCopy;
@@ -127,6 +155,7 @@ const getPrintTime = (grid: Grid) => {
   return cost;
 };
 
+// Results
 const grid = buildGrid(input);
-const p1 = findTraces(grid);
-console.log(getPrintTime(p1));
+console.log(`Part 1: ${getPrintTime(findTraces(grid))}`);
+console.log(`Part 2: ${getPrintTime(findTraces(grid, false))}`);
