@@ -1,290 +1,132 @@
+import { isSubsetOf } from "@jakub-l/aoc-lib/collections";
 import { readFile } from "@jakub-l/aoc-lib/input-parsing";
-import {
-  difference,
-  intersection,
-  isDisjointFrom,
-  isSubsetOf
-} from "@jakub-l/aoc-lib/collections";
-
-let iter = 0;
 
 // Type
-enum Direction {
-  UP = 1,
-  DOWN = 2,
-  LEFT = 4,
-  RIGHT = 8
-}
-type TraceDetails = {
-  char: string;
-  required: Set<Direction>;
-  printTime: number;
-};
-type Neighbour = { dRow: number; dCol: number; connection: Direction };
-type Node = {
-  char: string;
-  required: Set<Direction>;
-  blocked: Set<Direction>;
-};
+type Point = [number, number];
+type Grid = Record<string, string[]>;
 
 // Constants
-const DAMAGED_TRACE = ".";
-const OBSTRUCTION = "#";
+const UP: Point = [-1, 0];
+const DOWN: Point = [1, 0];
+const LEFT: Point = [0, -1];
+const RIGHT: Point = [0, 1];
 
-const TRACES: TraceDetails[] = [
-  {
-    char: "|",
-    required: new Set([Direction.UP, Direction.DOWN]),
-    printTime: 2
-  },
-  {
-    char: "-",
-    required: new Set([Direction.LEFT, Direction.RIGHT]),
-    printTime: 3
-  },
-  {
-    char: "F",
-    required: new Set([Direction.DOWN, Direction.RIGHT]),
-    printTime: 5
-  },
-  {
-    char: "7",
-    required: new Set([Direction.DOWN, Direction.LEFT]),
-    printTime: 7
-  },
-  {
-    char: "L",
-    required: new Set([Direction.UP, Direction.RIGHT]),
-    printTime: 11
-  },
-  {
-    char: "J",
-    required: new Set([Direction.UP, Direction.LEFT]),
-    printTime: 13
-  }
-];
-const TRACE_LOOKUP: Record<string, TraceDetails> = Object.fromEntries(
-  TRACES.map(t => [t.char, t])
-);
-
-const ALL_DIRECTIONS = new Set([
-  Direction.UP,
-  Direction.DOWN,
-  Direction.LEFT,
-  Direction.RIGHT
-]);
-const DIRECTION_PAIR: Record<Direction, Direction> = {
-  [Direction.UP]: Direction.DOWN,
-  [Direction.DOWN]: Direction.UP,
-  [Direction.LEFT]: Direction.RIGHT,
-  [Direction.RIGHT]: Direction.LEFT
+const TRACES: Record<string, Point[]> = {
+  "|": [UP, DOWN],
+  "-": [LEFT, RIGHT],
+  F: [DOWN, RIGHT],
+  "7": [DOWN, LEFT],
+  L: [UP, RIGHT],
+  J: [UP, LEFT],
+  ".": [UP, DOWN, LEFT, RIGHT],
+  "#": []
 };
 
-const NEIGHBOURS: Neighbour[] = [
-  { dRow: -1, dCol: 0, connection: Direction.UP },
-  { dRow: 0, dCol: -1, connection: Direction.LEFT },
-  { dRow: 0, dCol: 1, connection: Direction.RIGHT },
-  { dRow: 1, dCol: 0, connection: Direction.DOWN }
-];
+const COSTS: Record<string, number> = {
+  "|": 2,
+  "-": 3,
+  F: 5,
+  "7": 7,
+  L: 11,
+  J: 13,
+  ".": 0,
+  "#": 0
+};
 
 // Input
 const input: string[][] = readFile(__dirname + "/input.txt", ["\n", ""]);
 
 // Part 1
-const setsEqual = <T>(A: Set<T>, B: Set<T>): boolean => isSubsetOf(A, B) && isSubsetOf(B, A);
+const isEqual = <T>(A: Set<T>, B: Set<T>): boolean => isSubsetOf(A, B) && isSubsetOf(B, A);
 
-class Grid {
-  _nodes: Node[][];
+/**
+ * Returns a deterministic string representing a grid. Since the grid is an object, insertion
+ * order may not be preserved. This ensures that it's kept stable.
+ *
+ * @param grid - The trace grid
+ * @returns String representation of the grid
+ */
+const getGridString = (grid: Grid) => {
+  return JSON.stringify(
+    Object.entries(grid)
+      .sort(([keyA], [keyB]) => keyA.localeCompare(keyB))
+      .map(([key, points]) => [key, [...points].sort((a, b) => a.localeCompare(b))])
+  );
+};
 
-  constructor(schematic: string[][]) {
-    // Initialise layout to all damaged traces
-    this._nodes = Array.from({ length: schematic.length }).map(row =>
-      Array.from({ length: schematic[0].length }).map(_ => ({
-        char: DAMAGED_TRACE,
-        required: new Set<Direction>(),
-        blocked: new Set<Direction>()
-      }))
-    );
+/**
+ * Converts a raw input into a grid object
+ *
+ * The grid object is keyed by [row,col] position of each cell and represents the _possible_
+ * connections, i.e. a `.` (damaged trace) could connect to all four locations. Only looks
+ * at given locations and doens't consider neighbours or circuit board bounds.
+ *
+ * @param input - Raw input of characters at each trace location
+ * @returns A Grid object representing the circuit board
+ */
+const buildGrid = (input: string[][]): Grid => {
+  const grid: Grid = {};
+  for (let row = 0; row < input.length; row++) {
+    for (let col = 0; col < input[row].length; col++) {
+      const char = input[row][col];
+      const directions = TRACES[char];
+      grid[JSON.stringify([row, col])] = directions.map(([dRow, dCol]) =>
+        JSON.stringify([row + dRow, col + dCol])
+      );
+    }
+  }
+  return grid;
+};
 
-    for (let row = 0; row < schematic.length; row++) {
-      for (let col = 0; col < schematic[0].length; col++) {
-        const char = schematic[row][col];
-        if (char !== DAMAGED_TRACE) this._setNode(this._nodes, row, col, char);
+const findTraces = (grid: Grid, onlyCertain: boolean = true): Grid => {
+  const gridCopy: Record<string, string[]> = JSON.parse(JSON.stringify(grid));
 
-        for (const { dRow, dCol, connection } of NEIGHBOURS) {
-          if (!this._nodes[row + dRow]?.[col + dCol]) {
-            this._nodes[row][col].blocked.add(connection);
-          }
-        }
+  while (true) {
+    const previousGrid = getGridString(gridCopy);
+
+    for (let key in gridCopy) {
+      const neighbours = gridCopy[key];
+      if (neighbours.length === 2) continue;
+
+      // Remove connections where the neighbour doesn't exist or couldn't connect back
+      gridCopy[key] = neighbours.filter(p => p in gridCopy && gridCopy[p].includes(key));
+
+      // Find constrained neighbours. If there are two neighbours who can't be changed
+      // then this also constrains this location
+      const constrainedNeighbours = gridCopy[key].filter(p => gridCopy[p].length === 2);
+      if (constrainedNeighbours.length === 2) gridCopy[key] = constrainedNeighbours;
+    }
+
+    if (previousGrid === getGridString(gridCopy)) return gridCopy;
+  }
+};
+
+/**
+ * Finds the printing time for a given grid
+ *
+ * @param grid - The trace grid
+ * @returns The total printing time in microseconds
+ */
+const getPrintTime = (grid: Grid) => {
+  let cost = 0;
+
+  for (const [key, neighbours] of Object.entries(grid)) {
+    const [row, col]: Point = JSON.parse(key);
+    const neighbourSet = new Set(neighbours);
+
+    for (const [char, directions] of Object.entries(TRACES)) {
+      const traceSet = new Set(
+        directions.map(([dRow, dCol]) => JSON.stringify([row + dRow, col + dCol]))
+      );
+      if (isEqual(traceSet, neighbourSet)) {
+        cost += COSTS[char] * (1 + row + 1000 * col);
+        break;
       }
     }
   }
+  return cost;
+};
 
-  repair(nodes: Node[][] = this._nodes): { isValid: boolean; nodes: Node[][] } {
-    let hasNodeChanged = true;
-    while (hasNodeChanged) {
-      const { changed, isValid } = this._repairPass(nodes);
-      if (!isValid) return { isValid, nodes };
-      hasNodeChanged = changed;
-    }
-    return { isValid: true, nodes };
-  }
-
-  solve(nodes: Node[][] = this._nodes, seen: Set<string> = new Set()): { isValid: boolean; nodes: Node[][] } {
-    if (seen.has(JSON.stringify(nodes))) return { isValid: false, nodes };
-    // Run the repair algorithm to fix as many nodes as possible
-    const { isValid, nodes: repairedNodes } = this.repair(nodes);
-    if (!isValid) return { isValid, nodes };
-
-    const unresolvedNodes = repairedNodes
-      .flatMap(row => row)
-      .filter(node => node.char === DAMAGED_TRACE);
-    console.log(unresolvedNodes.length);
-    if (unresolvedNodes.length === 0) {
-      console.log(repairedNodes.map(row => row.map(node => node.char).join("")).join("\n"));
-      return { isValid: true, nodes: repairedNodes };
-    }
-
-    for (let row = 0; row < repairedNodes.length; row++) {
-      for (let col = 0; col < repairedNodes[0].length; col++) {
-        const node = repairedNodes[row][col];
-        if (node.char !== DAMAGED_TRACE) continue;
-
-        const possibleTraces = this._getPossibleTraces(node);
-        if (possibleTraces.length === 0) return { isValid: false, nodes: repairedNodes };
-
-        for (const trace of possibleTraces) {
-          const newNodes = repairedNodes.map(row =>
-            row.map(node => ({
-              char: node.char,
-              required: new Set(node.required),
-              blocked: new Set(node.blocked)
-            }))
-          );
-          this._setNode(newNodes, row, col, trace.char);
-          const { isValid, nodes: solvedNodes } = this.solve(newNodes, seen);
-          if (isValid) return { isValid, nodes: solvedNodes };
-          seen.add(JSON.stringify(newNodes));
-        }
-        return { isValid: false, nodes };
-      }
-    }
-    return { isValid: false, nodes };
-  }
-
-  private _repairPass(nodes: Node[][]): { changed: boolean; isValid: boolean } {
-    let changed = false;
-    for (let row = 0; row < nodes.length; row++) {
-      for (let col = 0; col < nodes[0].length; col++) {
-        const node = nodes[row][col];
-        if (!this._isNodeValid(node)) return { changed, isValid: false };
-        if (node.char !== DAMAGED_TRACE) continue;
-
-        if (node.required.size === 2) {
-          const trace = TRACES.find(({ required }) => setsEqual(required, node.required))!;
-          this._setNode(nodes, row, col, trace.char);
-          changed = true;
-        } else if (node.blocked.size === 2) {
-          const impliedRequired = difference(ALL_DIRECTIONS, node.blocked);
-          const trace = TRACES.find(({ required }) => setsEqual(required, impliedRequired))!;
-          this._setNode(nodes, row, col, trace.char);
-          changed = true;
-        }
-      }
-    }
-
-    // Check is performed after a pass since nodes can change neighbours behind them
-    // in the iteration order.
-    for (let row = 0; row < nodes.length; row++) {
-      for (const node of nodes[row]) {
-        if (!this._isNodeValid(node)) return { changed, isValid: false };
-      }
-    }
-
-    return { changed, isValid: true };
-  }
-
-  /**
-   * Checks if the node is valid according to the schematic rules.
-   *
-   * @param node - Node to check
-   * @returns True if the node is valid, false otherwise
-   */
-  private _isNodeValid(node: Node): boolean {
-    // More than 3 required connections
-    if (node.required.size >= 3) return false;
-    // A connection required and blocked
-    if (intersection(node.required, node.blocked).size > 0) return false;
-    // An obstruction with a required connection
-    if (node.char === OBSTRUCTION && node.required.size !== 0) return false;
-    // A placed trace not having the required connections
-    if (
-      ![OBSTRUCTION, DAMAGED_TRACE].includes(node.char) &&
-      !setsEqual(TRACE_LOOKUP[node.char].required, node.required)
-    )
-      return false;
-    return true;
-  }
-
-  private _isGridFilled(nodes: Node[][]): boolean {
-    return nodes.flatMap(row => row).every(node => node.char !== DAMAGED_TRACE);
-  }
-
-  _getPossibleTraces(node: Node): TraceDetails[] {
-    return TRACES.filter(
-      ({ required }) =>
-        isDisjointFrom(required, node.blocked) && isSubsetOf(node.required, required)
-    );
-  }
-
-  /**
-   * Sets the node at the specified row and column to the given character and updates its
-   * neighbours' required and blocked connections accordingly.
-   *
-   * @param row - The row coordinate
-   * @param col - The col coordinate
-   * @param char - The character to set the node
-   */
-  private _setNode(nodes: Node[][], row: number, col: number, char: string) {
-    const node = nodes[row][col];
-    const requiredConnections = TRACE_LOOKUP[char]?.required ?? new Set();
-    node.char = char;
-    node.blocked = difference(ALL_DIRECTIONS, requiredConnections);
-    node.required = new Set(requiredConnections);
-
-    for (const { dRow, dCol, connection } of NEIGHBOURS) {
-      const neighbour = nodes[row + dRow]?.[col + dCol];
-      if (!neighbour) continue;
-
-      // If our new node requires a certain connection, that means the neighbour
-      // must have its paired connection. Otherwise, that connection must be blocked.
-      if (requiredConnections.has(connection)) {
-        neighbour.required.add(DIRECTION_PAIR[connection]);
-      } else {
-        neighbour.blocked.add(DIRECTION_PAIR[connection]);
-      }
-    }
-  }
-
-  /** Returns the total print time for the current grid configuration. */
-  get printTime(): number {
-    let printTime = 0;
-    for (let row = 0; row < this._nodes.length; row++) {
-      for (let col = 0; col < this._nodes[0].length; col++) {
-        const char = this._nodes[row][col].char;
-        printTime += (TRACE_LOOKUP[char]?.printTime ?? 0) * (1 + row + 1000 * col);
-      }
-    }
-    return printTime;
-  }
-
-  get layout(): string {
-    return this._nodes.map(row => row.map(node => node.char).join("")).join("\n");
-  }
-}
-
-// Results
-const grid = new Grid(input);
-// grid.repair();
-grid.solve();
-// console.log(grid.layout);
+const grid = buildGrid(input);
+const p1 = findTraces(grid);
+console.log(getPrintTime(p1));
