@@ -8,7 +8,8 @@ type RoomDefinition = {
   mundane: string[][];
   recursive: string[][];
 };
-type Point = [number, number];
+type Point = [row: number, col: number];
+type Path = DijkstraGraph<Point>[number];
 
 // Constants
 const WALL = "#";
@@ -38,9 +39,27 @@ const input: RoomDefinition[] = readFile(
 );
 
 // Part 1
-/** Generates a string key for a point or a pair of points */
-const k = (p: Point | [Point, Point]) =>
-  Array.isArray(p) ? JSON.stringify(p) : JSON.stringify([p]);
+/** Finds the shortest path for each unordered pair of room exits. */
+const findExitPaths = (graph: DijkstraGraph<Point>, size: number): Path[] => {
+  const halfSize = Math.floor(size / 2);
+  const exits: Point[] = [
+    [0, halfSize],
+    [halfSize, 0],
+    [halfSize, size - 1],
+    [size - 1, halfSize]
+  ];
+  const paths: Path[] = [];
+
+  for (const [index, from] of exits.entries()) {
+    for (const to of exits.slice(index + 1)) {
+      if (from[0] === to[0] && from[1] === to[1]) continue;
+      const distance = dijkstra({ graph, start: from, end: to });
+      if (distance !== -1) paths.push({ from, to, distance });
+    }
+  }
+
+  return paths;
+};
 
 class Room {
   id: string;
@@ -48,10 +67,8 @@ class Room {
   readonly size: number;
   /** The recursive layout of the room */
   readonly recursive: string[][];
-  /** Edges between passable coordinates in the mundane layout */
-  private readonly _mundane: DijkstraGraph = [];
-  /** The distances between mundane exits, keyed by the coordinate pair */
-  readonly mundanePaths: Map<string, number> = new Map();
+  /** Shortest paths between the mundane exits */
+  readonly mundanePaths: Path[];
 
   /**
    * Creates a new room
@@ -63,51 +80,21 @@ class Room {
     this.size = definition.mundane.length;
     this.recursive = definition.recursive;
 
+    const graph: DijkstraGraph<Point> = [];
     for (let row = 0; row < definition.mundane.length; row++) {
       for (let col = 0; col < definition.mundane[row].length; col++) {
         if (definition.mundane[row][col] === WALL) continue;
-        const from = k([row, col]);
+        const from: Point = [row, col];
         for (const [dRow, dCol] of MOVES) {
           const [nextRow, nextCol] = [row + dRow, col + dCol];
           const char = definition.mundane[nextRow]?.[nextCol];
           if (char !== undefined && char !== WALL) {
-            this._mundane.push({ from, to: k([nextRow, nextCol]), distance: 1 });
+            graph.push({ from, to: [nextRow, nextCol], distance: 1 });
           }
         }
       }
     }
-    this._findMundanePaths();
-  }
-
-  /** Uses Dijkstra's algorithm to calculate the distances between all mundane exits */
-  private _findMundanePaths() {
-    const halfSize = Math.floor(this.size / 2);
-    const exits = [
-      [0, halfSize],
-      [halfSize, 0],
-      [halfSize, this.size - 1],
-      [this.size - 1, halfSize]
-    ];
-
-    for (const [xs, ys] of exits) {
-      for (const [xe, ye] of exits) {
-        if (xs === xe && ys === ye) continue;
-        const forwardKey = k([
-          [xs, ys],
-          [xe, ye]
-        ]);
-        const reverseKey = k([
-          [xe, ye],
-          [xs, ys]
-        ]);
-        if (this.mundanePaths.has(forwardKey)) continue;
-        const distance = dijkstra(this._mundane, k([xs, ys]), k([xe, ye]));
-        if (distance !== -1) {
-          this.mundanePaths.set(forwardKey, distance);
-          this.mundanePaths.set(reverseKey, distance);
-        }
-      }
-    }
+    this.mundanePaths = findExitPaths(graph, this.size);
   }
 }
 
@@ -115,83 +102,69 @@ const recursivelyExpandRoom = (
   id: string,
   level: number,
   rooms: Room[],
-  memo: Map<string, Map<string, number>> = new Map()
-): Map<string, number> => {
-  if (memo.has(`${id},${level}`)) return memo.get(`${id},${level}`)!;
+  memo: Map<string, Path[]> = new Map()
+): Path[] => {
+  const memoKey = `${id},${level}`;
+  const cachedPaths = memo.get(memoKey);
+  if (cachedPaths) return cachedPaths;
   const room = rooms.find(room => room.id === id);
   if (!room) throw new Error(`Room ${id} not found`);
   const { recursive, mundanePaths, size } = room;
   if (level === 0) return mundanePaths;
 
   const subRoomSize = size ** level;
-  const graph: DijkstraGraph = [];
-  const points = new Set<string>();
-  const newPaths = new Map<string, number>();
+  const graph: DijkstraGraph<Point> = [];
+  const points = new Map<string, Point>();
 
   // Convert each sub-room into global coordinates and add each sub-room's paths
   for (let row = 0; row < recursive.length; row++) {
     for (let col = 0; col < recursive[row].length; col++) {
       const paths = recursivelyExpandRoom(recursive[row][col], level - 1, rooms, memo);
+      const rowOffset = row * subRoomSize;
+      const colOffset = col * subRoomSize;
 
-      for (const [key, distance] of paths) {
-        const [[row1, col1], [row2, col2]] = JSON.parse(key) as [number, number][];
+      for (const { from, to, distance } of paths) {
+        const globalFrom: Point = [from[0] + rowOffset, from[1] + colOffset];
+        const globalTo: Point = [to[0] + rowOffset, to[1] + colOffset];
 
-        // Converts coordinates from room coordinates to global coordinates
-        const p1: string = k([row1 + row * subRoomSize, col1 + col * subRoomSize]);
-        const p2: string = k([row2 + row * subRoomSize, col2 + col * subRoomSize]);
-
-        points.add(p1);
-        points.add(p2);
-        graph.push({ from: p1, to: p2, distance });
+        points.set(JSON.stringify(globalFrom), globalFrom);
+        points.set(JSON.stringify(globalTo), globalTo);
+        // Room paths are bidirectional, but the graph stores directed edges.
+        graph.push(
+          { from: globalFrom, to: globalTo, distance },
+          { from: globalTo, to: globalFrom, distance }
+        );
       }
     }
   }
 
   // Add room connections
-  for (const point of points) {
-    const [x, y] = JSON.parse(point) as Point;
-    for (const [dx, dy] of MOVES) {
-      const neighbour: string = k([x + dx, y + dy]);
-      if (points.has(neighbour)) {
+  for (const point of points.values()) {
+    const [row, col] = point;
+    for (const [dRow, dCol] of MOVES) {
+      const neighbour = points.get(JSON.stringify([row + dRow, col + dCol]));
+      if (neighbour) {
         graph.push({ from: point, to: neighbour, distance: 1 });
       }
     }
   }
 
-  // Use Dijkstra's algorithm to find the shortest path between all the midpoints of the new
-  // larger room
-  const newSize = size * subRoomSize;
-  const newHalfSize = Math.floor(newSize / 2);
-  const exits: Point[] = [
-    [0, newHalfSize],
-    [newHalfSize, 0],
-    [newHalfSize, newSize - 1],
-    [newSize - 1, newHalfSize]
-  ];
-
-  for (let start of exits) {
-    for (let end of exits) {
-      if (start === end) continue;
-      const forwardKey = k([start, end]);
-      if (newPaths.has(forwardKey)) continue;
-      const distance = dijkstra(graph, k(start), k(end));
-      if (distance !== -1) {
-        newPaths.set(forwardKey, distance);
-        newPaths.set(k([end, start]), distance);
-      }
-    }
-  }
-
-  memo.set(`${id},${level}`, newPaths);
+  const newPaths = findExitPaths(graph, size * subRoomSize);
+  memo.set(memoKey, newPaths);
   return newPaths;
 };
 
+console.time("Setup rooms");
 const rooms = input.map(room => new Room(room));
+console.timeEnd("Setup rooms");
 
-// Turns out that due to a property of the input, there is only one path across the graph.
-// We can just take the first value in the map.
+// The input has only one path across the graph, so take its distance.
 // The 9 in the expansion level accounts for the additional expansion that happens at level 0
-const distance = Array.from(recursivelyExpandRoom("T", 9, rooms).values())[0];
+console.time("Calculate distance");
+const [path] = recursivelyExpandRoom("T", 9, rooms);
+const distance = path?.distance;
+console.timeEnd("Calculate distance");
 
 // Results
+console.log(distance === 907931040455146);
 console.log(`Part 1: ${distance}`);
